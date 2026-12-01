@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { generateProject } from './generate.js';
 import { forge } from './index.js';
-import { ForgeRuntime, RUNTIME_VERSION, startHttp, startStdio } from './runtime/server.js';
+import { ForgeRuntime, RUNTIME_VERSION, httpOptionsFromEnv, startHttp, startStdio } from './runtime/server.js';
 import type { BuildOptions } from './tools.js';
 
 const HELP = `mcp-forge ${RUNTIME_VERSION}: turn an OpenAPI 3.x / Swagger 2.0 spec into an MCP server
@@ -33,6 +33,8 @@ serve:
   --base-url <url>        Override the API base URL (also: <PREFIX>_BASE_URL)
   --http <port>           Serve streamable HTTP on http://127.0.0.1:<port>/mcp instead of stdio
   --host <addr>           Bind address for --http (default 127.0.0.1)
+  --allowed-hosts <a,b>   Extra hostnames accepted in Host/Origin headers (also MCP_FORGE_ALLOWED_HOSTS)
+  --allow-remote          Allow a non-loopback --host; requires MCP_FORGE_HTTP_TOKEN (bearer token)
 
 inspect:
   --json                  Print the full tool manifest as JSON
@@ -71,6 +73,8 @@ export async function main(argv: string[], out: Output = process.stdout, err: Ou
       'base-url': { type: 'string' },
       http: { type: 'string' },
       host: { type: 'string' },
+      'allowed-hosts': { type: 'string' },
+      'allow-remote': { type: 'boolean' },
       json: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
@@ -149,7 +153,14 @@ export async function main(argv: string[], out: Output = process.stdout, err: Ou
       err.write('--http needs a port number\n');
       return 1;
     }
-    const handle = await startHttp(runtime, port, values.host);
+    const fromEnv = httpOptionsFromEnv();
+    const handle = await startHttp(runtime, {
+      port,
+      host: values.host,
+      allowRemote: values['allow-remote'] ?? false,
+      token: fromEnv.token,
+      allowedHosts: [...(fromEnv.allowedHosts ?? []), ...(list(values['allowed-hosts']) ?? [])],
+    });
     err.write(`mcp-forge: ${manifest.tools.length} tools on ${handle.url} (upstream ${runtime.config.baseUrl.origin})\n`);
   } else {
     startStdio(runtime);

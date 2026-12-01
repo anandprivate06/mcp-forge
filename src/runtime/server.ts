@@ -7,7 +7,8 @@
  */
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
-import { Server, createMcpHandler, hostHeaderValidationResponse, InMemoryTransport } from '@modelcontextprotocol/server';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { Server, createMcpHandler, InMemoryTransport } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 
 export const RUNTIME_VERSION = '0.1.0';
@@ -625,21 +626,104 @@ export interface HttpServerHandle {
   close(): Promise<void>;
 }
 
+export interface HttpOptions {
+  port: number;
+  /** Bind address. Default 127.0.0.1. */
+  host?: string;
+  /** Extra hostnames accepted in the Host and Origin headers (e.g. a reverse-proxy name). */
+  allowedHosts?: string[];
+  /** Required to bind to a non-loopback address. */
+  allowRemote?: boolean;
+  /** Bearer token clients must send. Required with allowRemote; optional on loopback. */
+  token?: string;
+}
+
+export const HTTP_TOKEN_ENV = 'MCP_FORGE_HTTP_TOKEN';
+export const HTTP_ALLOWED_HOSTS_ENV = 'MCP_FORGE_ALLOWED_HOSTS';
+export const MIN_HTTP_TOKEN_LENGTH = 16;
+
+export function isLoopback(host: string): boolean {
+  const h = host.replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h === '::1' || /^127(\.\d{1,3}){3}$/.test(h);
+}
+
+/** Normalise to the form `new URL().hostname` produces: lower case, IPv6 in brackets. */
+function hostnameForm(h: string): string {
+  const bare = h.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return bare.includes(':') ? `[${bare}]` : bare;
+}
+
+function hostnameOf(value: string, withScheme: boolean): string | undefined {
+  try {
+    return new URL(withScheme ? value : `http://${value}`).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
+function tokenMatches(header: string | undefined, token: string): boolean {
+  const m = /^Bearer\s+(.+)$/i.exec(header ?? '');
+  if (!m?.[1]) return false;
+  // Hash both sides so lengths match, then compare in constant time.
+  const a = createHash('sha256').update(m[1].trim()).digest();
+  const b = createHash('sha256').update(token).digest();
+  return timingSafeEqual(a, b);
+}
+
+function deny(res: ServerResponse, status: number, message: string, extra: Record<string, string> = {}): void {
+  res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', ...extra }).end(message);
+}
+
 /**
- * Streamable HTTP on `http://<host>:<port>/mcp`. Binds to 127.0.0.1 by default and rejects
- * non-local Host headers (DNS-rebinding protection). Adds no authentication of its own.
+ * Streamable HTTP on `http://<host>:<port>/mcp`.
+ *
+ * Security model: binds to 127.0.0.1 by default. The Host header is always checked against
+ * loopback names, the bind address and `allowedHosts` (DNS-rebinding protection), and a
+ * browser Origin header must name one of the same hosts. Binding to a non-loopback address
+ * requires `allowRemote` and a bearer token of at least 16 characters.
  */
-export async function startHttp(runtime: ForgeRuntime, port: number, host = '127.0.0.1'): Promise<HttpServerHandle> {
+export async function startHttp(runtime: ForgeRuntime, opts: HttpOptions): Promise<HttpServerHandle> {
+  const host = opts.host ?? '127.0.0.1';
+  const loopback = isLoopback(host);
+  const token = opts.token && opts.token.length > 0 ? opts.token : undefined;
+  if (!loopback) {
+    if (!opts.allowRemote) {
+      throw new Error(
+        `Refusing to bind to non-loopback address ${host}: anyone who can reach it could call tools with your API ` +
+          `credentials. Pass --allow-remote and set ${HTTP_TOKEN_ENV} to opt in.`,
+      );
+    }
+    if (!token) throw new Error(`--allow-remote requires a bearer token: set ${HTTP_TOKEN_ENV}.`);
+  }
+  if (token && token.length < MIN_HTTP_TOKEN_LENGTH) {
+    throw new Error(`${HTTP_TOKEN_ENV} must be at least ${MIN_HTTP_TOKEN_LENGTH} characters.`);
+  }
+
+  const allowed = new Set(['localhost', '127.0.0.1', '[::1]']);
+  const wildcard = host === '0.0.0.0' || host === '::' || host === '[::]';
+  if (!wildcard) allowed.add(hostnameForm(host));
+  for (const h of opts.allowedHosts ?? []) if (h.trim()) allowed.add(hostnameForm(h));
+
   const handler = createMcpHandler(() => runtime.createServer(), {
     onerror: (e) => process.stderr.write(`[mcp-forge] ${e.message}\n`),
   });
-  const local = host === '127.0.0.1' || host === 'localhost' || host === '::1';
   const server = createHttpServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
-      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-      if (url.pathname !== '/mcp') {
-        res.writeHead(404).end('Not found');
-        return;
+      // 1. Host header (always): blocks DNS rebinding and requests for unexpected names.
+      const hostHeader = req.headers.host;
+      const hostname = hostHeader ? hostnameOf(hostHeader, false) : undefined;
+      if (!hostname || !allowed.has(hostname)) return deny(res, 403, 'Forbidden: Host not allowed');
+      // 2. Origin (browsers only send it): must name an allowed host.
+      const origin = req.headers.origin;
+      if (origin !== undefined) {
+        const originHost = hostnameOf(origin, true);
+        if (!originHost || !allowed.has(originHost)) return deny(res, 403, 'Forbidden: Origin not allowed');
+      }
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      if (url.pathname !== '/mcp') return deny(res, 404, 'Not found');
+      // 3. Bearer token, when configured (always configured for remote binds).
+      if (token && !tokenMatches(req.headers.authorization, token)) {
+        return deny(res, 401, 'Unauthorized', { 'www-authenticate': 'Bearer' });
       }
       const headers = new Headers();
       for (const [k, v] of Object.entries(req.headers)) {
@@ -653,10 +737,6 @@ export async function startHttp(runtime: ForgeRuntime, port: number, host = '127
         body: hasBody ? (Readable.toWeb(req) as ReadableStream) : undefined,
         duplex: 'half',
       } as RequestInit);
-      if (local) {
-        const rejected = hostHeaderValidationResponse(request, ['localhost', '127.0.0.1', '[::1]']);
-        if (rejected) return sendResponse(res, rejected);
-      }
       await sendResponse(res, await handler.fetch(request));
     })().catch((e: Error) => {
       if (!res.headersSent) res.writeHead(500);
@@ -666,11 +746,11 @@ export async function startHttp(runtime: ForgeRuntime, port: number, host = '127
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, host, () => resolve());
+    server.listen(opts.port, host, () => resolve());
   });
   const addr = server.address();
-  const actualPort = typeof addr === 'object' && addr ? addr.port : port;
-  const shownHost = host.includes(':') ? `[${host}]` : host;
+  const actualPort = typeof addr === 'object' && addr ? addr.port : opts.port;
+  const shownHost = wildcard ? '127.0.0.1' : hostnameForm(host);
   return {
     url: `http://${shownHost}:${actualPort}/mcp`,
     close: async () => {
@@ -678,6 +758,16 @@ export async function startHttp(runtime: ForgeRuntime, port: number, host = '127
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));
     },
+  };
+}
+
+/** Read HTTP security settings shared by `mcp-forge serve` and generated servers. */
+export function httpOptionsFromEnv(env: Record<string, string | undefined> = process.env): Pick<HttpOptions, 'token' | 'allowedHosts'> {
+  const token = env[HTTP_TOKEN_ENV];
+  const hosts = env[HTTP_ALLOWED_HOSTS_ENV];
+  return {
+    token: token ? token : undefined,
+    allowedHosts: hosts ? hosts.split(',').map((h) => h.trim()).filter(Boolean) : undefined,
   };
 }
 
@@ -706,21 +796,33 @@ async function sendResponse(res: ServerResponse, response: Response): Promise<vo
 export async function runFromArgv(manifest: Manifest, argv: string[]): Promise<void> {
   let http: number | undefined;
   let host: string | undefined;
+  let allowRemote = false;
+  const extraHosts: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--http') http = Number(argv[++i]);
     else if (a === '--host') host = argv[++i];
+    else if (a === '--allow-remote') allowRemote = true;
+    else if (a === '--allowed-hosts') extraHosts.push(...(argv[++i] ?? '').split(','));
     else if (a === '--help' || a === '-h') {
       process.stderr.write(
-        `Usage: ${manifest.name} [--http <port>] [--host <addr>]\nDefault transport is stdio. See .env.example for configuration.\n`,
+        `Usage: ${manifest.name} [--http <port>] [--host <addr>] [--allowed-hosts <a,b>] [--allow-remote]\n` +
+          `Default transport is stdio. See .env.example and README.md for configuration and HTTP security.\n`,
       );
       return;
-    }
+    } else throw new Error(`Unknown argument "${a}" (try --help)`);
   }
   const runtime = new ForgeRuntime(manifest);
   if (http !== undefined) {
     if (!Number.isInteger(http) || http < 0 || http > 65535) throw new Error('--http needs a port number');
-    const handle = await startHttp(runtime, http, host);
+    const fromEnv = httpOptionsFromEnv();
+    const handle = await startHttp(runtime, {
+      port: http,
+      host,
+      allowRemote,
+      token: fromEnv.token,
+      allowedHosts: [...(fromEnv.allowedHosts ?? []), ...extraHosts],
+    });
     process.stderr.write(`[mcp-forge] ${manifest.name}: streamable HTTP on ${handle.url}\n`);
   } else {
     startStdio(runtime);

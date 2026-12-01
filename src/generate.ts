@@ -132,11 +132,17 @@ claude mcp add ${m.name} ${Object.keys(credentialEnv(m))
     .join(' ')} -- node ${entry}
 \`\`\`
 
-To serve over streamable HTTP instead (binds to 127.0.0.1; it adds no authentication of its own, so do not expose it publicly):
+## Streamable HTTP (optional)
 
 \`\`\`sh
 node src/index.js --http 3333   # endpoint: http://127.0.0.1:3333/mcp
 \`\`\`
+
+HTTP mode is locked down by default, because whoever can call this server can use your API credentials:
+
+- It binds to \`127.0.0.1\`. Binding elsewhere (\`--host 0.0.0.0\`) is refused unless you pass \`--allow-remote\` **and** set \`MCP_FORGE_HTTP_TOKEN\` (16+ characters). Clients must then send \`Authorization: Bearer <token>\`; other requests get 401.
+- The \`Host\` header is always checked (DNS-rebinding protection): only loopback names, the bind address and names in \`--allowed-hosts\` / \`MCP_FORGE_ALLOWED_HOSTS\` are accepted. Browser requests with a foreign \`Origin\` are rejected.
+- There is no TLS. For remote use, put it behind a TLS-terminating reverse proxy and add its public name to the allowed hosts.
 
 ## Tools
 

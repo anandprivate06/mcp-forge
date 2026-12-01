@@ -165,6 +165,12 @@ describe('CLI', () => {
     expect(m.tools.map((t: { name: string }) => t.name)).toEqual(['listItems', 'createItem']);
   });
 
+  it('refuses a non-loopback HTTP bind without --allow-remote', async () => {
+    await expect(main(['serve', fixture('petstore.yaml'), '--http', '0', '--host', '0.0.0.0'], sink(), sink())).rejects.toThrow(
+      /--allow-remote/,
+    );
+  });
+
   it('serves a spec directly over stdio (mcp-forge serve)', async () => {
     const mock = await startMock();
     const transport = new StdioClientTransport({
