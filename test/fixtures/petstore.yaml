@@ -1,0 +1,133 @@
+openapi: 3.0.3
+info:
+  title: Petstore
+  version: 1.0.0
+  description: A small petstore-like API used by the mcp-forge tests.
+servers:
+  - url: https://petstore.example.com/{basePath}
+    variables:
+      basePath:
+        default: v1
+security:
+  - api_key: []
+tags:
+  - name: pets
+  - name: store
+paths:
+  /pets:
+    get:
+      operationId: listPets
+      summary: List pets
+      description: Returns all pets, optionally filtered by status.
+      tags: [pets]
+      parameters:
+        - name: limit
+          in: query
+          description: How many items to return
+          schema: { type: integer, format: int32, minimum: 1, maximum: 100 }
+        - name: status
+          in: query
+          schema:
+            type: array
+            items: { type: string, enum: [available, pending, sold] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Pet' }
+    post:
+      operationId: createPet
+      summary: Create a pet
+      tags: [pets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewPet' }
+      responses:
+        '201': { description: Created }
+  /pets/{petId}:
+    parameters:
+      - $ref: '#/components/parameters/PetId'
+    get:
+      operationId: getPet
+      summary: Get a pet by id
+      tags: [pets]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pet' }
+        '404': { description: Not found }
+    put:
+      operationId: updatePet
+      summary: Replace a pet
+      tags: [pets]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Pet' }
+      responses:
+        '200': { description: OK }
+    delete:
+      operationId: deletePet
+      summary: Delete a pet
+      tags: [pets]
+      responses:
+        '204': { description: Deleted }
+  /store/inventory:
+    get:
+      operationId: getInventory
+      summary: Store inventory
+      tags: [store]
+      security: []
+      responses:
+        '200': { description: OK }
+  /store/orders:
+    post:
+      operationId: placeOrder
+      summary: Place an order
+      tags: [store]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Order' }
+      responses:
+        '200': { description: OK }
+components:
+  parameters:
+    PetId:
+      name: petId
+      in: path
+      required: true
+      description: The pet's id
+      schema: { type: integer, format: int64 }
+  securitySchemes:
+    api_key:
+      type: apiKey
+      in: header
+      name: X-API-Key
+  schemas:
+    NewPet:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, example: Rex }
+        tag: { type: string, nullable: true }
+    Pet:
+      allOf:
+        - $ref: '#/components/schemas/NewPet'
+        - type: object
+          required: [id]
+          properties:
+            id: { type: integer, format: int64, readOnly: true }
+    Order:
+      type: object
+      properties:
+        petId: { type: integer }
+        quantity: { type: integer, minimum: 1, exclusiveMinimum: false }
+        status: { type: string, enum: [placed, approved, delivered] }

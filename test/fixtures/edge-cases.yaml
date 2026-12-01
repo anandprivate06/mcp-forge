@@ -1,0 +1,131 @@
+openapi: 3.1.0
+info:
+  title: Edge Case API!
+  version: '2'
+servers:
+  - url: /api
+  - url: https://other.example.com
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+    basicAuth: { type: http, scheme: basic }
+    oauth: { type: oauth2, flows: { clientCredentials: { tokenUrl: https://auth.example.com/token, scopes: {} } } }
+    digest: { type: http, scheme: digest }
+    sessionCookie: { type: apiKey, in: cookie, name: SESSION }
+  schemas:
+    Node:
+      type: object
+      properties:
+        value: { type: string }
+        children:
+          type: array
+          items: { $ref: '#/components/schemas/Node' }
+    Cat:
+      type: object
+      required: [kind, meows]
+      properties:
+        kind: { const: cat }
+        meows: { type: boolean }
+    Dog:
+      type: object
+      required: [kind]
+      properties:
+        kind: { const: dog }
+        barkVolume: { type: [integer, 'null'] }
+    Animal:
+      oneOf:
+        - $ref: '#/components/schemas/Cat'
+        - $ref: '#/components/schemas/Dog'
+      discriminator:
+        propertyName: kind
+    Mixed:
+      allOf:
+        - type: string
+        - minLength: 3
+paths:
+  /animals:
+    post:
+      operationId: create animal (v2)
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      requestBody:
+        content:
+          application/vnd.api+json:
+            schema: { $ref: '#/components/schemas/Animal' }
+      responses: { '200': { description: OK } }
+  /animals/{id}:
+    get:
+      operationId: getAnimal
+      security: [ { oauth: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: id, in: query, schema: { type: string }, description: Duplicate name in query }
+        - { name: X-Request-ID, in: header, schema: { type: string } }
+        - { name: SESSION_HINT, in: cookie, schema: { type: string } }
+        - name: filter
+          in: query
+          style: deepObject
+          explode: true
+          schema:
+            type: object
+            properties: { color: { type: string }, size: { type: string } }
+        - name: tags
+          in: query
+          explode: false
+          schema: { type: array, items: { type: string } }
+        - name: where
+          in: query
+          content:
+            application/json:
+              schema: { type: object, properties: { age: { type: integer } } }
+      responses: { '200': { description: OK } }
+  /trees:
+    put:
+      security: [ { digest: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Node' }
+      responses: { '200': { description: OK } }
+  /trees/{treeId}/leaves:
+    get:
+      operationId: getAnimal
+      parameters:
+        - { name: treeId, in: path, required: true, schema: { type: string } }
+      responses: { '200': { description: OK } }
+  /forms:
+    post:
+      operationId: aVeryLongOperationIdThatKeepsGoingAndGoingWellPastTheSixtyFourCharacterLimit
+      security: [ { sessionCookie: [] } ]
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                age: { type: integer }
+      responses: { '200': { description: OK } }
+  /upload:
+    post:
+      operationId: upload
+      deprecated: true
+      requestBody:
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses: { '200': { description: OK } }
+  /external:
+    get:
+      operationId: externalRef
+      parameters:
+        - name: q
+          in: query
+          schema: { $ref: 'other.yaml#/components/schemas/Q' }
+        - name: m
+          in: query
+          schema: { $ref: '#/components/schemas/Mixed' }
+      responses: { '200': { description: OK } }

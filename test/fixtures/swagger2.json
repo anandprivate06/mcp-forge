@@ -1,0 +1,60 @@
+{
+  "swagger": "2.0",
+  "info": { "title": "Legacy Store", "version": "0.9" },
+  "host": "legacy.example.com",
+  "basePath": "/api",
+  "schemes": ["http", "https"],
+  "consumes": ["application/json"],
+  "securityDefinitions": {
+    "basic": { "type": "basic" },
+    "key": { "type": "apiKey", "in": "query", "name": "api_key" }
+  },
+  "security": [{ "key": [] }],
+  "paths": {
+    "/items": {
+      "get": {
+        "operationId": "listItems",
+        "summary": "List items",
+        "tags": ["items"],
+        "parameters": [
+          { "name": "ids", "in": "query", "type": "array", "items": { "type": "integer" }, "collectionFormat": "multi" },
+          { "name": "sort", "in": "query", "type": "array", "items": { "type": "string" }, "collectionFormat": "pipes" },
+          { "name": "max", "in": "query", "type": "integer", "maximum": 50, "exclusiveMaximum": true }
+        ],
+        "responses": { "200": { "description": "OK" } }
+      },
+      "post": {
+        "operationId": "createItem",
+        "tags": ["items"],
+        "security": [{ "basic": [] }],
+        "parameters": [
+          { "name": "item", "in": "body", "required": true, "schema": { "$ref": "#/definitions/Item" } }
+        ],
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/items/{itemId}/photo": {
+      "post": {
+        "operationId": "uploadPhoto",
+        "consumes": ["multipart/form-data"],
+        "parameters": [
+          { "name": "itemId", "in": "path", "required": true, "type": "string" },
+          { "name": "caption", "in": "formData", "type": "string", "required": true },
+          { "name": "file", "in": "formData", "type": "file" }
+        ],
+        "responses": { "200": { "description": "OK" } }
+      }
+    }
+  },
+  "definitions": {
+    "Item": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "id": { "type": "integer", "readOnly": true },
+        "name": { "type": "string" },
+        "price": { "type": "number", "x-unit": "USD" }
+      }
+    }
+  }
+}
