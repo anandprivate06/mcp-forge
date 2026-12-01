@@ -1,0 +1,30 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you run, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: Minimal spec
+      description: The smallest OpenAPI/Swagger snippet that reproduces the problem. Remove anything confidential.
+      render: yaml
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and output
+      description: The exact command and its output (including `warning:` lines). Remove secrets.
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: "Output of `mcp-forge --version` and `node --version`, plus your MCP client"
+    validations:
+      required: true
