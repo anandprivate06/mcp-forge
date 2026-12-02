@@ -8,7 +8,7 @@
 
 ## Reporting a vulnerability
 
-Please **do not open a public issue** for security problems. Report them privately through GitHub's "Report a vulnerability" (Security Advisories) on this repository, or by contacting the maintainer at `[TBD]`.
+Please **do not open a public issue** for security problems. Report them privately through GitHub's "Report a vulnerability" (Security Advisories) on this repository, or by contacting the maintainer at hello@vexlari.tech.
 
 Include the affected version, a minimal spec or steps to reproduce, and the impact you expect. We aim to acknowledge reports within a few days. Timelines for a fix depend on severity.
 
