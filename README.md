@@ -19,10 +19,10 @@ The generated server is a small runtime plus a `tools.json` manifest. It doesn't
 Requires Node.js 20 or later.
 
 ```sh
-npm install -g mcp-forge     # or: npx mcp-forge ...
+npm install -g github:anandprivate06/mcp-forge   # builds on install
 ```
 
-> The npm package name `mcp-forge` is `[to verify before publishing]`. Until it's published, clone this repo and run `npm install && npm run build && npm link`.
+> Not yet published to npm; install from GitHub as shown below. The npm package name will be confirmed at the first release.
 
 ## 60-second quickstart
 
